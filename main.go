@@ -30,7 +30,7 @@ const version = "0.0.1"
 
 var revision = "HEAD"
 
-// Point は時刻と価格の組
+// Point is a pair of time and price
 type Point struct {
 	T time.Time
 	V float64
@@ -39,11 +39,11 @@ type Point struct {
 func main() {
 	var currency, period string
 	var zero, logScale, showVersion bool
-	flag.StringVar(&currency, "c", "USD", "表示通貨 (USD, JPY, EUR など)")
-	flag.StringVar(&period, "d", "7d", "表示期間 (例: 30m, 6h, 1d, 2w, 3mo, 1y, all)")
-	flag.BoolVar(&zero, "z", false, "縦軸の下限を 0 にする")
-	flag.BoolVar(&logScale, "log", false, "縦軸を対数目盛りにする")
-	flag.BoolVar(&showVersion, "v", false, "バージョンを表示する")
+	flag.StringVar(&currency, "c", "USD", "quote currency (USD, JPY, EUR, ...)")
+	flag.StringVar(&period, "d", "7d", "period (e.g. 30m, 6h, 1d, 2w, 3mo, 1y, all)")
+	flag.BoolVar(&zero, "z", false, "start the y-axis at 0")
+	flag.BoolVar(&logScale, "log", false, "use a logarithmic y-axis")
+	flag.BoolVar(&showVersion, "v", false, "show version")
 	flag.Parse()
 	if showVersion {
 		fmt.Printf("%s %s (rev: %s/%s)\n", name, version, revision, runtime.Version())
@@ -51,47 +51,47 @@ func main() {
 	}
 	currency = strings.ToUpper(currency)
 	if zero && logScale {
-		log.Fatal("-z と -log は同時に指定できません")
+		log.Fatal("-z and -log cannot be used together")
 	}
 
 	span, err := parsePeriod(period)
 	if err != nil {
-		log.Fatalf("期間の指定が不正です: %v", err)
+		log.Fatalf("invalid period: %v", err)
 	}
 
-	// 1. ターミナルがSixelに対応しているか確認
+	// 1. Check whether the terminal supports Sixel
 	if !sixel.IsSupported() {
-		log.Println("警告: このターミナルはSixelをサポートしていない可能性があります。")
+		log.Println("warning: this terminal may not support Sixel")
 	}
 
-	// 2. BTC価格データの取得
+	// 2. Fetch BTC prices
 	points, err := fetchBTCPrices(currency, span)
 	if err != nil {
-		log.Fatalf("価格データの取得に失敗: %v", err)
+		log.Fatalf("failed to fetch prices: %v", err)
 	}
 	if len(points) < 2 {
-		log.Fatalf("価格データが不足しています (%d 件)", len(points))
+		log.Fatalf("not enough price data (%d points)", len(points))
 	}
 
-	// 3. グラフ画像の生成 (幅800px, 高さ400px)
+	// 3. Draw the chart (800x400 px)
 	img := drawChart(points, currency, zero, logScale, 800, 400)
 
-	// 4. Sixel形式で標準出力へ描画
+	// 4. Write it to stdout as Sixel
 	fmt.Printf("BTC/%s %s Price Chart: %s\n", currency, period, formatPrice(points[len(points)-1].V, currency))
 	enc := sixel.NewEncoder(os.Stdout)
 	if err := enc.Encode(img); err != nil {
-		log.Fatalf("Sixelエンコードエラー: %v", err)
+		log.Fatalf("failed to encode Sixel: %v", err)
 	}
 	fmt.Println()
 }
 
-// spanAll は全期間を表す
+// spanAll means the whole history
 const spanAll time.Duration = 0
 
 var periodRe = regexp.MustCompile(`^(\d+(?:\.\d+)?)\s*(m|min|mins|minutes?|h|hours?|d|days?|w|weeks?|mo|mon|months?|y|years?)$`)
 
-// parsePeriod は "30m", "6h", "7d", "2w", "3mo", "1y" のような期間を解釈する
-// (1mo = 30日, 1y = 365日)。"all" は全期間 (spanAll) を表す
+// parsePeriod parses a period such as "30m", "6h", "7d", "2w", "3mo" or "1y"
+// (1mo = 30 days, 1y = 365 days). "all" means the whole history (spanAll).
 func parsePeriod(s string) (time.Duration, error) {
 	s = strings.ToLower(strings.TrimSpace(s))
 	if s == "all" {
@@ -122,12 +122,12 @@ func parsePeriod(s string) (time.Duration, error) {
 	}
 	d := time.Duration(n * float64(unit))
 	if d < 2*time.Minute {
-		return 0, fmt.Errorf("%q は短すぎます (2分以上を指定してください)", s)
+		return 0, fmt.Errorf("%q is too short (must be at least 2 minutes)", s)
 	}
 	return d, nil
 }
 
-// Binance の klines で使える足の間隔
+// Candle intervals available in Binance klines
 var intervals = []struct {
 	name string
 	d    time.Duration
@@ -148,12 +148,12 @@ var intervals = []struct {
 	{"1w", 7 * 24 * time.Hour},
 }
 
-// Binance の klines は1回に最大1000本まで
+// Binance klines returns at most 1000 candles per request
 const maxKlines = 1000
 
-// fetchBTCPrices は指定期間の価格データを取得する。
-// 通常は Binance を使い、全期間 (all) や Binance に無い古い期間は
-// blockchain.com の日次データ (米ドル) を使う
+// fetchBTCPrices fetches prices for the given period.
+// It uses Binance normally, and the daily USD history from blockchain.com
+// for the whole history (all) or periods older than Binance has.
 func fetchBTCPrices(currency string, span time.Duration) ([]Point, error) {
 	if span != spanAll {
 		points, covered, err := fetchBinance(currency, span)
@@ -174,7 +174,7 @@ func fetchBTCPrices(currency string, span time.Duration) ([]Point, error) {
 	return points, nil
 }
 
-// trimSpan は最新から span より前のデータを除く
+// trimSpan drops points older than span before the latest one
 func trimSpan(points []Point, span time.Duration) []Point {
 	if len(points) == 0 {
 		return points
@@ -182,7 +182,7 @@ func trimSpan(points []Point, span time.Duration) []Point {
 	from := points[len(points)-1].T.Add(-span)
 	i := sort.Search(len(points), func(i int) bool { return !points[i].T.Before(from) })
 	if i > 0 {
-		i-- // 左端が欠けないよう1本だけ残す
+		i-- // keep one more point so the left edge is not cut off
 	}
 	return points[i:]
 }
@@ -196,15 +196,14 @@ func httpGetJSON(url string, v any) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTPステータスエラー: %s (%s)", resp.Status, url)
+		return fmt.Errorf("unexpected HTTP status: %s (%s)", resp.Status, url)
 	}
 	return json.NewDecoder(resp.Body).Decode(v)
 }
 
-// fetchBinance は Binance の klines API から価格データを取得する
-// (../nostr-coinchart の fetchData と同じ取得方法)。
-// 期間が1000本に収まる最も細かい足を選ぶ。
-// covered は取得したデータが指定期間を満たしているかを表す
+// fetchBinance fetches prices from the Binance klines API, picking the finest
+// interval that fits the period in 1000 candles.
+// covered reports whether the data covers the whole period.
 func fetchBinance(currency string, span time.Duration) (points []Point, covered bool, err error) {
 	interval, limit := "", 0
 	var ivd time.Duration
@@ -216,10 +215,10 @@ func fetchBinance(currency string, span time.Duration) (points []Point, covered 
 		}
 	}
 	if interval == "" {
-		return nil, false, nil // 1000本に収まらない
+		return nil, false, nil // does not fit in 1000 candles
 	}
 
-	// Binance には BTCUSD が無いので USD は USDT で代用する
+	// Binance has no BTCUSD, so use USDT for USD
 	quote := currency
 	if quote == "USD" {
 		quote = "USDT"
@@ -238,21 +237,21 @@ func fetchBinance(currency string, span time.Duration) (points []Point, covered 
 		if len(d) < 7 {
 			continue
 		}
-		ct, ok := d[6].(float64) // 終値の時刻 (ms)
+		ct, ok := d[6].(float64) // close time (ms)
 		if !ok {
-			return nil, false, fmt.Errorf("不正なデータ: %v", d[6])
+			return nil, false, fmt.Errorf("invalid data: %v", d[6])
 		}
-		s, ok := d[4].(string) // 終値
+		s, ok := d[4].(string) // close price
 		if !ok {
-			return nil, false, fmt.Errorf("不正なデータ: %v", d[4])
+			return nil, false, fmt.Errorf("invalid data: %v", d[4])
 		}
 		v, err := strconv.ParseFloat(s, 64)
 		if err != nil {
-			return nil, false, fmt.Errorf("不正なデータ: %w", err)
+			return nil, false, fmt.Errorf("invalid data: %w", err)
 		}
 		t := time.UnixMilli(int64(ct) + 1)
 		if t.After(now) {
-			t = now // 未確定の足は現在時刻とする
+			t = now // the current candle is not closed yet
 		}
 		points = append(points, Point{T: t, V: v})
 	}
@@ -263,13 +262,14 @@ func fetchBinance(currency string, span time.Duration) (points []Point, covered 
 	return points, covered, nil
 }
 
-// fetchHistorical は blockchain.com の Charts API から全期間の日次価格 (米ドル) を取得し、
-// USD 以外は Frankfurter (欧州中央銀行の参照レート) の日次為替レートで換算する
+// fetchHistorical fetches the daily USD price history from the blockchain.com
+// Charts API, and converts it with daily exchange rates from Frankfurter
+// (European Central Bank reference rates) for currencies other than USD.
 func fetchHistorical(currency string) ([]Point, error) {
 	var chart struct {
 		Values []struct {
-			X int64   `json:"x"` // UNIX 秒
-			Y float64 `json:"y"` // 米ドル
+			X int64   `json:"x"` // UNIX seconds
+			Y float64 `json:"y"` // USD
 		} `json:"values"`
 	}
 	if err := httpGetJSON("https://api.blockchain.info/charts/market-price?timespan=all&format=json&sampled=false", &chart); err != nil {
@@ -279,7 +279,7 @@ func fetchHistorical(currency string) ([]Point, error) {
 	var points []Point
 	for _, v := range chart.Values {
 		if v.Y <= 0 {
-			continue // 2010年8月以前は価格が付いていない
+			continue // no price before August 2010
 		}
 		points = append(points, Point{T: time.Unix(v.X, 0), V: v.Y})
 	}
@@ -290,14 +290,14 @@ func fetchHistorical(currency string) ([]Point, error) {
 		return points, nil
 	}
 
-	// 日次為替レート (1 USD あたり)
+	// daily exchange rates (per 1 USD)
 	var fx struct {
 		Rates map[string]map[string]float64 `json:"rates"`
 	}
 	start := points[0].T.UTC().AddDate(0, 0, -7).Format("2006-01-02")
 	url := fmt.Sprintf("https://api.frankfurter.dev/v1/%s..?from=USD&to=%s", start, currency)
 	if err := httpGetJSON(url, &fx); err != nil {
-		return nil, fmt.Errorf("為替レートの取得に失敗 (%s は換算に対応していない可能性があります): %w", currency, err)
+		return nil, fmt.Errorf("failed to fetch exchange rates (%s may not be supported): %w", currency, err)
 	}
 	type rate struct {
 		date string
@@ -310,11 +310,11 @@ func fetchHistorical(currency string) ([]Point, error) {
 		}
 	}
 	if len(rates) == 0 {
-		return nil, fmt.Errorf("%s の為替レートがありません", currency)
+		return nil, fmt.Errorf("no exchange rates for %s", currency)
 	}
 	sort.Slice(rates, func(i, j int) bool { return rates[i].date < rates[j].date })
 
-	// 各日付について、その日以前で最も新しいレートで換算する (土日祝はレートが無い)
+	// use the latest rate on or before each date (no rates on weekends and holidays)
 	for i := range points {
 		date := points[i].T.UTC().Format("2006-01-02")
 		j := sort.Search(len(rates), func(j int) bool { return rates[j].date > date })
@@ -326,10 +326,10 @@ func fetchHistorical(currency string) ([]Point, error) {
 	return points, nil
 }
 
-// 横軸の目盛り間隔の候補
+// Candidate steps for x-axis ticks
 var tickSteps = []struct {
 	d      time.Duration
-	months int // 月単位の目盛り (d は概算)
+	months int // step in months (d is approximate)
 }{
 	{5 * time.Minute, 0},
 	{10 * time.Minute, 0},
@@ -352,7 +352,7 @@ var tickSteps = []struct {
 	{5 * 365 * 24 * time.Hour, 60},
 }
 
-// timeTicks は from から to の間の目盛り時刻とラベル書式を返す
+// timeTicks returns tick times between from and to, and the label format
 func timeTicks(from, to time.Time, maxTicks int) ([]time.Time, string) {
 	span := to.Sub(from)
 	step := tickSteps[len(tickSteps)-1]
@@ -375,7 +375,7 @@ func timeTicks(from, to time.Time, maxTicks int) ([]time.Time, string) {
 		format = "01/02 15h"
 	}
 
-	// 目盛りの起点を区切りの良い時刻にそろえる
+	// align the first tick to a round time
 	loc := from.Location()
 	var t time.Time
 	switch {
@@ -412,7 +412,7 @@ func timeTicks(from, to time.Time, maxTicks int) ([]time.Time, string) {
 func drawChart(points []Point, currency string, zero, logScale bool, width, height int) image.Image {
 	img := image.NewRGBA(image.Rect(0, 0, width, height))
 
-	// 背景色 (ダークグレー)
+	// background (dark gray)
 	bgColor := color.RGBA{25, 28, 36, 255}
 	draw.Draw(img, img.Bounds(), &image.Uniform{bgColor}, image.Point{}, draw.Src)
 
@@ -420,7 +420,7 @@ func drawChart(points []Point, currency string, zero, logScale bool, width, heig
 		return img
 	}
 
-	// 最小値・最大値の算出
+	// find min and max
 	minP, maxP := points[0].V, points[0].V
 	for _, p := range points {
 		if p.V < minP {
@@ -441,14 +441,14 @@ func drawChart(points []Point, currency string, zero, logScale bool, width, heig
 		}
 	}
 
-	// 縦軸の変換 (対数目盛りなら log10)
+	// y-axis transform (log10 for log scale)
 	tr := func(v float64) float64 { return v }
 	if logScale {
 		tr = math.Log10
 	}
 	lo, hi := tr(minP), tr(maxP)
 
-	// 縦軸の目盛り
+	// y-axis ticks
 	var yTicks []float64
 	if logScale {
 		yTicks = logTicks(minP, maxP)
@@ -458,7 +458,7 @@ func drawChart(points []Point, currency string, zero, logScale bool, width, heig
 		}
 	}
 
-	// 価格ラベルの最大幅に合わせて左余白を決める
+	// size the left padding to fit the widest price label
 	labelW := 0
 	for _, v := range yTicks {
 		if w := len(formatPrice(v, currency)); w > labelW {
@@ -477,7 +477,7 @@ func drawChart(points []Point, currency string, zero, logScale bool, width, heig
 		return padTop + int((1.0-(tr(v)-lo)/(hi-lo))*plotH)
 	}
 
-	// グリッド線と価格ラベルの描画
+	// horizontal grid lines and price labels
 	gridColor := color.RGBA{55, 60, 75, 255}
 	textColor := color.RGBA{200, 205, 215, 255}
 	for _, v := range yTicks {
@@ -486,7 +486,7 @@ func drawChart(points []Point, currency string, zero, logScale bool, width, heig
 		drawLabel(img, 10, y+4, formatPrice(v, currency), textColor)
 	}
 
-	// 縦グリッド線と時刻ラベルの描画
+	// vertical grid lines and time labels
 	ticks, format := timeTicks(from, to, 10)
 	for _, t := range ticks {
 		x := xOf(t)
@@ -495,13 +495,13 @@ func drawChart(points []Point, currency string, zero, logScale bool, width, heig
 		drawLabel(img, x-len(label)*7/2, height-padBottom+20, label, textColor)
 	}
 
-	// 折れ線グラフの描画 (ビットコインカラーのオレンジ)
+	// price line (Bitcoin orange)
 	lineColor := color.RGBA{247, 147, 26, 255}
 	for i := 0; i < len(points)-1; i++ {
 		x1, y1 := xOf(points[i].T), yOf(points[i].V)
 		x2, y2 := xOf(points[i+1].T), yOf(points[i+1].V)
 
-		// 線を太く見せるため上下1pxずらして重ね描き
+		// draw twice, 1px apart, to make the line thicker
 		drawLine(img, x1, y1, x2, y2, lineColor)
 		drawLine(img, x1, y1+1, x2, y2+1, lineColor)
 	}
@@ -509,7 +509,7 @@ func drawChart(points []Point, currency string, zero, logScale bool, width, heig
 	return img
 }
 
-// ブレゼンハムのアルゴリズムによる直線描画
+// drawLine draws a line with Bresenham's algorithm
 func drawLine(img *image.RGBA, x0, y0, x1, y1 int, c color.Color) {
 	dx := int(math.Abs(float64(x1 - x0)))
 	dy := int(math.Abs(float64(y1 - y0)))
@@ -539,7 +539,7 @@ func drawLine(img *image.RGBA, x0, y0, x1, y1 int, c color.Color) {
 	}
 }
 
-// テキスト描画
+// drawLabel draws text
 func drawLabel(img *image.RGBA, x, y int, text string, c color.Color) {
 	d := &font.Drawer{
 		Dst:  img,
@@ -550,8 +550,8 @@ func drawLabel(img *image.RGBA, x, y int, text string, c color.Color) {
 	d.DrawString(text)
 }
 
-// logTicks は対数目盛りの目盛り値を返す。
-// 10の累乗を基本とし、範囲が狭いときは 2, 5 倍も加える
+// logTicks returns tick values for a logarithmic axis: powers of 10,
+// plus 2x and 5x when the range is narrow.
 func logTicks(minP, maxP float64) []float64 {
 	lo, hi := math.Log10(minP), math.Log10(maxP)
 	in := func(v float64) bool { return v >= minP*(1-1e-9) && v <= maxP*(1+1e-9) }
@@ -576,7 +576,7 @@ func logTicks(minP, maxP float64) []float64 {
 		}
 	}
 	if len(ticks) < 3 {
-		// それでも少なければ対数空間で等間隔に置く
+		// still too few: space them evenly in log space
 		ticks = ticks[:0]
 		for i := 0; i <= 4; i++ {
 			ticks = append(ticks, math.Pow(10, lo+(hi-lo)*float64(i)/4))
@@ -585,9 +585,9 @@ func logTicks(minP, maxP float64) []float64 {
 	return ticks
 }
 
-// 価格を通貨に応じて桁区切り付きで整形する
-// (basicfont は ASCII のみなので ¥ などの記号は使わず通貨コードを付ける)
-// 100未満は有効数字3桁程度の小数で表す
+// formatPrice formats a price with thousands separators. basicfont is
+// ASCII only, so a currency code is used instead of symbols such as the yen sign.
+// Values below 100 are shown with about 3 significant digits.
 func formatPrice(v float64, currency string) string {
 	neg := v < 0
 	v = math.Abs(v)
